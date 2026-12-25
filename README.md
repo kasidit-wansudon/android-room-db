@@ -6,6 +6,8 @@ app is running.
 
 <img src="docs/shop.png" width="640" alt="The sample app: a list of products, and the same list searched for a Thai word">
 
+*Drawn by the test environment (Robolectric), not taken from a phone.*
+
 ## Run the sample
 
 Needs JDK 17 or newer, the Android SDK with platform 36 (`ANDROID_HOME` set) and an emulator or phone with
@@ -69,6 +71,10 @@ file takes the place of the old one, in one step.
 Refused are other files, damaged ones, those of a newer app, and any with a trigger or view that is not the
 app's own: it would run with every later write. After a refusal the old data is untouched.
 
+**A way around a fault in Room 3.0.3.** When a `withTimeout` runs out while Room waits for a connection, Room
+tries again for ever and nobody gets a connection any more. `RestorableDatabase` hides the timeout from Room, and
+a test shows that the database goes on. Room 3.1, a release candidate in December 2026, repairs it.
+
 **Two people, one last piece.** The stock is checked in the same statement that changes it. Saving an edited
 product never writes the stock, because the number in an open form may be old.
 
@@ -92,7 +98,7 @@ is in [catalogue/schemas](catalogue/schemas).
 ```
 
 They run on the computer with the real SQLite in its desktop build: all migrations with awkward old data, 100
-sales of 30 pieces at once, damaged and hostile backup files, restores in the middle of other work, and the
+sales of 30 pieces at once, callers that run out of time, damaged and hostile backup files, restores in the middle of other work, and the
 sample app from the first start to a restore.
 
 ```bash
@@ -100,7 +106,8 @@ sample app from the first start to a restore.
 ```
 
 checks search, backup and restore with the SQLite that is in the app. It has passed on an emulator with
-Android 17, where the sample was also used by hand. Nothing here has been run on a phone.
+Android 17, where the sample was also used by hand. That was before the last changes to restoring, waiting and
+reading amounts, which have only been tested on the computer. Nothing here has been run on a phone.
 
 ## Limits
 
@@ -110,7 +117,7 @@ Android 17, where the sample was also used by hand. Nothing here has been run on
   They also read every row, which is fine for the products of a shop and not for millions.
 - FTS5 is not in every Android, so the app brings its own SQLite. The Database Inspector of Android Studio
   cannot look into that one. A backup opens in any SQLite tool.
-- Amounts have two decimals.
+- Amounts have two decimals, with a point. `12,50` is refused and not read as 1250.
 
 ## License
 
