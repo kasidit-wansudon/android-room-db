@@ -65,6 +65,7 @@ class CatalogueTest {
         add("Drip bag", sku = "DB-250", description = "Dark roast from Chiang Rai")
         add("Dark chocolate", sku = "CH-1")
         assertEquals(listOf("Drip bag"), search("dark DRIP"))
+        assertEquals(listOf("Drip bag"), search("dark ".repeat(30) + "drip"), "repeating a word does not push others out")
         assertEquals(listOf("Drip bag"), search("roast 250"))
         assertEquals(listOf("Dark chocolate", "Drip bag"), search("dark"), "a hit in the name comes first")
     }
