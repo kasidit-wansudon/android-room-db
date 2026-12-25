@@ -64,7 +64,8 @@ database.restore(inputStream)
 ```
 
 A backup is one consistent file, also when the app is writing at that moment. A file to restore is copied beside the
-database, checked, migrated if it is from an older version, and only then takes its place in one step.
+database, checked, and migrated if it is from an older version. The app can be used meanwhile. Only then the
+file takes the place of the old one, in one step.
 Refused are other files, damaged ones, those of a newer app, and any with a trigger or view that is not the
 app's own: it would run with every later write. After a refusal the old data is untouched.
 

@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Why a file was refused. The data of the user is untouched. */
@@ -54,6 +56,7 @@ public class RestorableDatabase<T : RoomDatabase>(
     private val cacheDir = context.cacheDir
     private val driver = BundledSQLiteDriver()
     private val gate = Gate()
+    private val restoring = Mutex()
 
     // Room opens the file with the first query, not here.
     private val current = MutableStateFlow(open(file))
@@ -94,13 +97,14 @@ public class RestorableDatabase<T : RoomDatabase>(
     /**
      * Replaces everything with the content of a backup, which may be from an older version of the app.
      *
-     * The file is checked and migrated beside the database first. Only a file that has passed takes its
-     * place, in one step: whatever goes wrong before, the old data is still there.
+     * The file is checked and migrated beside the database first, and the app can go on working during that
+     * time. Only a file that has passed takes its place, in one step: whatever goes wrong before, the old
+     * data is still there.
      *
      * @throws RestoreException if the file is refused
      */
     public suspend fun restore(input: InputStream): Unit = withContext(Dispatchers.IO) {
-        gate.alone {
+        restoring.withLock {
             val candidate = File(file.path + "-restore")
             val blank = File(file.path + "-blank")
             try {
@@ -112,7 +116,7 @@ public class RestorableDatabase<T : RoomDatabase>(
                     it.fd.sync()
                 }
                 check(candidate, against = blank)
-                withContext(NonCancellable) { replaceWith(candidate) }
+                gate.alone { withContext(NonCancellable) { replaceWith(candidate) } }
             } finally {
                 candidate.deleteDatabase()
                 blank.deleteDatabase()

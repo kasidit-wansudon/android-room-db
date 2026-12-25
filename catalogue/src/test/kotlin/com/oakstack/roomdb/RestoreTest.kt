@@ -10,6 +10,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -195,6 +197,35 @@ class RestoreTest {
         restoring.cancel()
         withTimeout(5.seconds) { restoring.join() }
         assertEquals(listOf("Tea"), names())
+    }
+
+    @Test fun `the app works while a slow file arrives`() = runBlocking {
+        add("Tea")
+        val file = backup()
+        val rest = CountDownLatch(1)
+        val slow = object : ByteArrayInputStream(file) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (pos > 0) rest.await(10, TimeUnit.SECONDS)
+                return super.read(b, off, len)
+            }
+        }
+        val restoring = launch(Dispatchers.IO) { catalogue.restore(slow) }
+        delay(100)
+        withTimeout(5.seconds) {
+            add("Sold meanwhile")
+            assertEquals(listOf("Sold meanwhile", "Tea"), names())
+        }
+        rest.countDown()
+        restoring.join()
+        assertEquals(listOf("Tea"), names())
+    }
+
+    @Test fun `two restores at once do not mix`() = runBlocking {
+        val files = listOf("Tea", "Coffee").map { name -> add(name).let { id -> backup().also { catalogue.delete(id) } } }
+        repeat(5) {
+            files.map { file -> launch(Dispatchers.IO) { catalogue.restore(file.inputStream()) } }.joinAll()
+            assertEquals(1, names().size)
+        }
     }
 
     @Test fun `a database that cannot be opened any more can be replaced`() = runBlocking {
