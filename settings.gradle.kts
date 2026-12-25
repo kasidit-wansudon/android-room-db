@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "android-room-db"
-include(":catalogue")
+include(":catalogue", ":shop")
