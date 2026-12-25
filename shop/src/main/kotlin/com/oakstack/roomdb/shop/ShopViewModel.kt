@@ -1,6 +1,7 @@
 package com.oakstack.roomdb.shop
 
 import android.app.Application
+import android.database.SQLException
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -74,6 +75,8 @@ class ShopViewModel(app: Application) : AndroidViewModel(app) {
                 message.value = e.message
             } catch (e: IOException) {
                 message.value = e.message
+            } catch (e: SQLException) {
+                message.value = "The database cannot do this: ${e.message}" // for example when the disk is full
             }
         }
     }

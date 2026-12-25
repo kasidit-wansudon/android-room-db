@@ -8,19 +8,27 @@ import androidx.room3.useWriterConnection
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -62,12 +70,15 @@ public class RestorableDatabase<T : RoomDatabase>(
     private val current = MutableStateFlow(open(file))
 
     /** The database is only valid inside of [block]. */
-    public suspend fun <R> use(block: suspend (T) -> R): R = gate.inside { block(current.value) }
+    public suspend fun <R> use(block: suspend (T) -> R): R = gate.inside { hidingTimeouts { block(current.value) } }
 
     /** Runs the query now, after every change of one of the tables, and after a restore. */
     @OptIn(ExperimentalCoroutinesApi::class)
     public fun <R> observe(vararg tables: String, query: suspend (T) -> R): Flow<R> =
-        current.flatMapLatest { use { it.invalidationTracker.createFlow(*tables) } }
+        channelFlow {
+            hidingTimeouts { current.flatMapLatest { use { it.invalidationTracker.createFlow(*tables) } }.collect(::send) }
+        }
+            .buffer(Channel.RENDEZVOUS)
             .map { use(query) }
             .distinctUntilChanged()
 
@@ -102,6 +113,7 @@ public class RestorableDatabase<T : RoomDatabase>(
      * data is still there.
      *
      * @throws RestoreException if the file is refused
+     * @throws IOException if it cannot be read, or another process keeps the database busy
      */
     public suspend fun restore(input: InputStream): Unit = withContext(Dispatchers.IO) {
         restoring.withLock {
@@ -187,7 +199,7 @@ public class RestorableDatabase<T : RoomDatabase>(
         } catch (_: IllegalStateException) {
             return // Room refuses to open it, for example after an older version of the app was installed.
         }
-        check(!busy) { "Another process uses the database" }
+        if (busy) throw IOException("Another process uses the database")
     }
 
     private fun open(file: File): T = builder(file.path).setDriver(driver).build()
@@ -195,7 +207,7 @@ public class RestorableDatabase<T : RoomDatabase>(
     private suspend fun <R> openOnce(file: File, block: suspend (SQLiteConnection) -> R): R {
         val database = open(file)
         try {
-            database.useReaderConnection { } // creates or migrates it
+            hidingTimeouts { database.useReaderConnection { } } // creates or migrates it
         } finally {
             database.close()
         }
@@ -213,6 +225,21 @@ public class RestorableDatabase<T : RoomDatabase>(
 
     private companion object {
         val MAGIC = "SQLite format 3\u0000".toByteArray()
+    }
+}
+
+/**
+ * When a `withTimeout` of the caller runs out while Room 3.0.3 waits for a connection, Room takes it for a
+ * timeout of its own and tries again, in a cancelled coroutine and for ever. After that nobody gets a
+ * connection any more. So [block] runs in a coroutine that is cancelled without saying why.
+ * Not needed any more with Room 3.1.
+ */
+private suspend fun <R> hidingTimeouts(block: suspend () -> R): R {
+    val work = CoroutineScope(currentCoroutineContext().minusKey(Job)).async { block() }
+    try {
+        return work.await()
+    } finally {
+        withContext(NonCancellable) { work.cancelAndJoin() }
     }
 }
 

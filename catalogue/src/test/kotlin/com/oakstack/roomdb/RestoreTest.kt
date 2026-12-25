@@ -1,6 +1,8 @@
 package com.oakstack.roomdb
 
+import androidx.room3.Room
 import androidx.room3.testing.MigrationTestHelper
+import androidx.room3.useWriterConnection
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
@@ -16,7 +18,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -25,6 +30,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -244,6 +250,64 @@ class RestoreTest {
             assertEquals(listOf("Tea"), nextStart.products().first().map { it.name })
             nextStart.close()
         }
+    }
+
+    @Test fun `while another process reads the database it is not replaced`() = runBlocking {
+        add("Tea")
+        val file = backup()
+        BundledSQLiteDriver().open(live.path).use { other ->
+            other.execSQL("BEGIN")
+            other.column("SELECT name FROM products")
+            add("Coffee")
+            assertRefused<IOException>(file)
+            other.execSQL("COMMIT")
+        }
+        catalogue.restore(file.inputStream())
+        assertEquals(listOf("Tea"), names())
+    }
+
+    private fun otherDatabase(beforeOpening: () -> Unit = {}) = RestorableDatabase(context, "other.db") { path ->
+        if (path.endsWith("other.db")) beforeOpening()
+        Room.databaseBuilder(context, CatalogueDatabase::class.java, path)
+    }
+
+    @Test fun `a list that opens in the moment of the exchange waits for it`() = runBlocking {
+        var opened = 0
+        val exchanging = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        val database = otherDatabase {
+            if (++opened == 2) { // the old one is closed, the new one is not there yet
+                exchanging.countDown()
+                go.await(10, TimeUnit.SECONDS)
+            }
+        }
+        val file = ByteArrayOutputStream().also { database.backup(it) }.toByteArray()
+        val restoring = launch(Dispatchers.IO) { database.restore(file.inputStream()) }
+        assertTrue(exchanging.await(10, TimeUnit.SECONDS))
+        val list = async(Dispatchers.IO) { database.observe("products") { it.dao().categories() }.first() }
+        delay(100)
+        go.countDown()
+        assertEquals(emptyList(), list.await())
+        restoring.join()
+        database.close()
+    }
+
+    @Test fun `a caller who runs out of time does not block the database`() = runBlocking {
+        val database = otherDatabase()
+        val finish = CompletableDeferred<Unit>()
+        val writing = launch(Dispatchers.IO) { database.use { room -> room.useWriterConnection { finish.await() } } }
+        delay(100)
+        // Not a child of the test: with the fault of Room it would never end.
+        val impatient = CoroutineScope(Dispatchers.IO).launch {
+            withTimeoutOrNull(50) { database.use { it.dao().delete(1) } }
+            withTimeoutOrNull(50) { database.observe("tags") { }.collect { } }
+        }
+        withTimeoutOrNull(5.seconds) { impatient.join() }
+        assertTrue(impatient.isCompleted, "Room still tries to get a connection")
+        finish.complete(Unit)
+        writing.join()
+        withTimeout(5.seconds) { database.use { it.dao().delete(1) } }
+        database.close()
     }
 
     @Test fun `backups and restores in the middle of work`() = runBlocking {
