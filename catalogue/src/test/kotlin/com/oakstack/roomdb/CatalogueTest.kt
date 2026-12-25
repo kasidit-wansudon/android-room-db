@@ -73,6 +73,8 @@ class CatalogueTest {
     @Test fun `accents do not matter`() = runBlocking {
         add("Café crème")
         assertEquals(listOf("Café crème"), search("cafe creme"))
+        add("re\u0301ve") // an e and an accent after it, as some keyboards and files have it
+        for (text in listOf("r\u00e9", "re\u0301", "re\u0301v", "reve")) assertEquals(listOf("r\u00e9ve"), search(text), text)
     }
 
     @Test fun `what looks like a command is only text`() = runBlocking {
@@ -199,6 +201,7 @@ class CatalogueTest {
         assertEquals(Money(125050), Money.parse(" 1,250.5 "))
         assertEquals("1250.50", Money(125050).toString())
         assertEquals("0.05", Money(5).toString())
-        for (text in listOf("", "abc", "1.005", "NaN", "99999999999999999999")) assertNull(Money.parse(text), text)
+        assertEquals(Money(1234567_00), Money.parse("1,234,567"))
+        for (text in listOf("", ".", ",", "abc", "1.005", "NaN", "1e3", "12,50", "1,2,3", "1,2345", "99999999999999999999")) assertNull(Money.parse(text), text)
     }
 }

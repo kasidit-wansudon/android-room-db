@@ -97,9 +97,9 @@ public class Catalogue(
      */
     public suspend fun save(draft: ProductDraft): Long {
         val clean = draft.copy(
-            sku = draft.sku.trim(),
-            name = draft.name.trim(),
-            description = draft.description?.trim()?.ifEmpty { null },
+            sku = draft.sku.trim().composed(),
+            name = draft.name.trim().composed(),
+            description = draft.description?.trim()?.composed()?.ifEmpty { null },
             tags = draft.tags.map(::normalTag).filter(String::isNotEmpty).toSet(),
         )
         require(clean.sku.isNotEmpty() && clean.name.isNotEmpty()) { "A product needs a SKU and a name" }

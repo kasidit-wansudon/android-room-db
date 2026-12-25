@@ -1,6 +1,7 @@
 package com.oakstack.roomdb
 
 import androidx.room3.RoomRawQuery
+import java.text.Normalizer
 
 /** What [Catalogue.products] should show. All conditions have to be met. */
 public data class ProductFilter(
@@ -15,7 +16,7 @@ public data class ProductFilter(
 )
 
 internal fun ProductFilter.toQuery(): RoomRawQuery {
-    val words = text.split(WHITESPACE).map { word -> word.filterNot(Char::isISOControl) }
+    val words = text.composed().split(WHITESPACE).map { word -> word.filterNot(Char::isISOControl) }
         .filter(String::isNotEmpty).distinct().take(MAX_WORDS)
     // The index knows groups of three characters. A shorter word is not in it and has to be looked for in the rows.
     val (indexed, short) = words.partition { it.codePointCount(0, it.length) >= 3 }
@@ -63,6 +64,12 @@ internal fun ProductFilter.toQuery(): RoomRawQuery {
 /** Tags differ only by their letters: " Sale" and "sale" are the same. */
 internal fun normalTag(tag: String): String = tag.trim().lowercase()
 
+/**
+ * "é" can be one character or an "e" with an accent after it. The index drops such an accent, so "fé" in the
+ * second form looks long enough for it and is not. Text is therefore saved and looked for in the first form.
+ */
+internal fun String.composed(): String = Normalizer.normalize(this, Normalizer.Form.NFC)
+
 private const val MAX_WORDS = 20
-private val WHITESPACE = Regex("\\s+")
+private val WHITESPACE = Regex("""[\s\p{Z}]+""")
 private val LIKE_COMMANDS = Regex("[%_\\\\]")
